@@ -8,6 +8,8 @@ here. Published versions are listed in
 
 ### Fixed
 
+- Refresh the private Vitest harness to 5.1.2 and paired CodeQL actions to 4.39.5 while retaining the two-day dependency cooldown and native runtime contract. Thanks @dependabot.
+
 - Run main CodeQL analysis on the existing weekly schedule instead of every push, preserving PR scans and independent manual runs.
 
 - Update the private Vitest harness to 5.1.1 after the two-day dependency cooldown.
