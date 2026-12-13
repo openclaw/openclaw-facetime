@@ -8,7 +8,11 @@ here. Published versions are listed in
 
 ### Fixed
 
-- Refresh the private development harness to pnpm 11.28.12 and Vite 8.3.8, and run CI on the November Node.js security releases (22.23.5, 24.22.3, and 26.13.1). Supported Node.js ranges and native runtime requirements are unchanged.
+- Update the development harness to pnpm 11.28.13 and Vite 8.4.1. CI now tests Node.js 22.23.5, 24.22.3, and 26.13.1. Native runtime requirements are unchanged.
+
+- Refresh the pinned Node.js setup action to 7.2.0 while preserving the patched CI Node matrix and two-day dependency cooldown. Thanks @dependabot. (#89)
+
+- Refresh the private Vitest harness to 5.1.2 and paired CodeQL actions to 4.39.5 while retaining the two-day dependency cooldown and native runtime contract. Thanks @dependabot.
 
 - Run main CodeQL analysis on the existing weekly schedule instead of every push, preserving PR scans and independent manual runs.
 
@@ -28,6 +32,7 @@ here. Published versions are listed in
 
 - Select patched Node.js versions in the CI harness to reject the disclosed eMudhra incident keys. Thanks @joshavant. (#70)
 - Fix native release publication on macOS Bash 3.2 and allow separately signed recovery tags to finish an uncreated release from its unchanged version tag.
+- Refresh the GitHub App token action to 3.4.0 and paired CodeQL actions to 4.39.4. Thanks @dependabot! (#83)
 
 ## 0.2.0 - 2026-10-20
 
