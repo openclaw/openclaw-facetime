@@ -8,6 +8,8 @@ here. Published versions are listed in
 
 ### Fixed
 
+- Update the development harness to pnpm 11.28.13 and Vite 8.4.1. CI now tests Node.js 22.23.5, 24.22.3, and 26.13.1. Native runtime requirements are unchanged.
+
 - Refresh the pinned Node.js setup action to 7.2.0 while preserving the patched CI Node matrix and two-day dependency cooldown. Thanks @dependabot. (#89)
 
 - Refresh the private Vitest harness to 5.1.2 and paired CodeQL actions to 4.39.5 while retaining the two-day dependency cooldown and native runtime contract. Thanks @dependabot.
