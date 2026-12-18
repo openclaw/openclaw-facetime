@@ -8,7 +8,7 @@ here. Published versions are listed in
 
 ### Fixed
 
-- Update the development harness to pnpm 11.28.13 and Vite 8.4.1. CI now tests Node.js 22.23.5, 24.22.3, and 26.13.1. Native runtime requirements are unchanged.
+- Update the development harness to pnpm 11.28.13 and Vite 8.4.1. CI now tests Node.js 22.23.5, 24.22.3, and 26.15.1. The Node.js 26 update includes the fix for CVE-2026-143945. Native runtime requirements are unchanged.
 
 - Refresh the pinned Node.js setup action to 7.2.0 while preserving the patched CI Node matrix and two-day dependency cooldown. Thanks @dependabot. (#89)
 
