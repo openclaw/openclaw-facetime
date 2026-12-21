@@ -11,9 +11,12 @@ OpenClaw modified the helper for authenticated local IPC, OpenClaw-owned
 lifecycle management, FaceTime and Phone supervision, and current call-control
 behavior. Upstream portions remain licensed under Apache License 2.0.
 
+The former prefix header was created by Wolfgang Baird and modified by
+OpenClaw contributors in 2026. Copyright © 2018 Wolfgang Baird. All rights reserved.
+
 ## ZKSwizzle
 
-`helper/FaceTimeHelper/ZKSwizzle/` contains ZKSwizzle by Alex Zielenski.
+Earlier versions of the helper included ZKSwizzle by Alex Zielenski.
 
 Copyright (c) 2014 Alex Zielenski
 
@@ -21,8 +24,7 @@ Licensed under the MIT License reproduced below.
 
 ## CTObjectiveCRuntimeAdditions
 
-`helper/FaceTimeHelper/CTBlockDescription.h` and
-`helper/FaceTimeHelper/CTBlockDescription.m` contain CTBlockDescription from
+Earlier versions of the helper included CTBlockDescription from
 CTObjectiveCRuntimeAdditions.
 
 Copyright (c) 2012 EBF-EDV Beratung Föllmer GmbH

@@ -67,10 +67,7 @@ static id sharedInstance = nil;
         return;
     }
 
-    // we need to get the port to open the server on (to allow multiple users to use the bundle)
-    // we'll base this off the users uid (a unique id for each user, starting from 501)
-    // we'll subtract 501 to get an id starting at 0, incremented for each user
-    // then we add this to the base port to get a unique port for the socket
+    // Match the Gateway's per-user offset from the first macOS login UID.
     int port = CLAMP(
         OPENCLAW_FACETIME_HELPER_BASE_PORT + getuid()-501,
         OPENCLAW_FACETIME_HELPER_BASE_PORT,

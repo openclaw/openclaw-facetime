@@ -20,11 +20,11 @@ private final class Counter: @unchecked Sendable {
 @main
 private struct ParentLossCoordinatorChecks {
   static func main() {
-    concurrentStdinEOFAndStdoutFailureRunCleanupOnce()
-    safeCloseThenStdoutFailureDoesNotTerminate()
+    concurrentEOFAndStopRequestRunCleanupOnce()
+    safeCloseThenStopRequestPreservesCarrier()
   }
 
-  private static func concurrentStdinEOFAndStdoutFailureRunCleanupOnce() {
+  private static func concurrentEOFAndStopRequestRunCleanupOnce() {
     let coordinator = ParentLossCoordinator()
     let cleanupStarted = DispatchSemaphore(value: 0)
     let finishCleanup = DispatchSemaphore(value: 0)
@@ -37,7 +37,7 @@ private struct ParentLossCoordinatorChecks {
 
     let group = DispatchGroup()
     DispatchQueue.global(qos: .userInitiated).async(group: group) {
-      coordinator.handleOutputClosed()
+      coordinator.requestStop()
     }
     DispatchQueue.global(qos: .userInitiated).async(group: group) {
       coordinator.handleUnexpectedParentEOF()
@@ -47,7 +47,7 @@ private struct ParentLossCoordinatorChecks {
     coordinator.requestStop()
     precondition(
       !coordinator.isStopping(),
-      "concurrent stdin EOF and stdout failure must not publish stopping while cleanup is running")
+      "concurrent stdin EOF and stop request must not publish stopping while cleanup is running")
     precondition(invocations.get() == 1, "parent-loss cleanup must run once")
     finishCleanup.signal()
     group.wait()
@@ -55,7 +55,7 @@ private struct ParentLossCoordinatorChecks {
     precondition(invocations.get() == 1, "a second parent-loss path must not start another teardown")
   }
 
-  private static func safeCloseThenStdoutFailureDoesNotTerminate() {
+  private static func safeCloseThenStopRequestPreservesCarrier() {
     let coordinator = ParentLossCoordinator()
     let terminated = Counter()
     coordinator.setHandler {
@@ -66,13 +66,12 @@ private struct ParentLossCoordinatorChecks {
     precondition(
       !coordinator.isStopping(),
       "safe-close stdin EOF must leave capture running")
-    coordinator.handleOutputClosed()
+    coordinator.requestStop()
     precondition(
       terminated.get() == 0,
-      "safe-close must not terminate the carrier when stdout later fails")
+      "safe-close must not terminate the carrier on a later stop request")
     precondition(
       coordinator.isStopping(),
-      "stdout failure after safe-close must still stop capture")
+      "a stop request after safe-close must still stop capture")
   }
-
 }

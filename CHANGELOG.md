@@ -8,6 +8,8 @@ here. Published versions are listed in
 
 ### Fixed
 
+- Update the development harness to pnpm 12.30.1 and Vite 8.4.4, test on Node.js 22.24.0 and 24.24.0, and refresh CodeQL to 4.39.7 and the GitHub App token action to 3.5.0.
+
 - Update the development harness to pnpm 11.28.13 and Vite 8.4.1. CI now tests Node.js 22.23.5, 24.22.3, and 26.15.1. The Node.js 26 update includes the fix for CVE-2026-143945. Native runtime requirements are unchanged.
 
 - Refresh the pinned Node.js setup action to 7.2.0 while preserving the patched CI Node matrix and two-day dependency cooldown. Thanks @dependabot. (#89)
