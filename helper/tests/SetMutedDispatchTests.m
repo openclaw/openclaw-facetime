@@ -37,10 +37,13 @@ static NSUInteger callLookups;
 - (TUCall *)callWithCallUUID:(NSString *)uuid { callLookups++; return [uuid isEqual:@"call-1"] ? currentCall : nil; }
 @end
 
-@interface FixtureController : NSObject
+static NSUInteger connectionFailures;
+@interface NetworkController : NSObject
+- (void)failConnection;
 - (void)sendMessage:(NSDictionary *)message;
 @end
-@implementation FixtureController
+@implementation NetworkController
+- (void)failConnection { connectionFailures++; }
 - (void)sendMessage:(NSDictionary *)message { [messages addObject:message]; }
 @end
 
@@ -56,8 +59,9 @@ static NSUInteger callLookups;
 
 static BOOL IsVerifiedFaceTimeCall(TUCall *call) { return call.verifiedFaceTime; }
 static NSDictionary *CallTransportEvidence(TUCall *call) { return @{ @"facetime": @(call.verifiedFaceTime) }; }
-/* OPENCLAW_REQUIRED_CALL_UUID */
-static void RunSetMuted(NSDictionary *data, NSString *transaction, FixtureController *controller, FixtureHelper *self) {
+/* OPENCLAW_CALL_FOR_ACTION */
+static void RunSetMuted(NSDictionary *dictionary, NetworkController *controller, FixtureHelper *self) {
+/* OPENCLAW_ACTION_FIELDS */
 /* OPENCLAW_SET_MUTED_BODY */
 }
 static void Expect(BOOL condition, const char *message) {
@@ -69,11 +73,14 @@ static void Reset(BOOL verified) {
     messages = [NSMutableArray array];
     audioActivations = 0;
     callLookups = 0;
+    connectionFailures = 0;
 }
-static void SendJSON(NSString *json, NSString *transaction) {
+static void SendJSON(NSString *json, id transaction) {
     NSDictionary *data = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding]
                                                         options:0 error:NULL];
-    RunSetMuted(data, transaction, [FixtureController new], [FixtureHelper new]);
+    NSMutableDictionary *dictionary = [@{@"action": @"set-muted", @"data": data} mutableCopy];
+    dictionary[@"transactionId"] = transaction;
+    RunSetMuted(dictionary, [NetworkController new], [FixtureHelper new]);
 }
 static void ExpectNoAudioChanges(void) {
     Expect(currentCall.muteWrites == 0 && currentCall.uplinkWrites == 0 && audioActivations == 0,
@@ -83,15 +90,18 @@ static void ExpectNoAudioChanges(void) {
 int main(void) {
     @autoreleasepool {
         for (NSString *value in @[@"0", @"1", @"0.5", @"null", @"\"true\"", @"[]", @"{}", @""]) {
-            for (id transaction in @[@"tx", [NSNull null]]) {
-                Reset(YES);
-                NSString *field = value.length ? [NSString stringWithFormat:@",\"muted\":%@", value] : @"";
-                SendJSON([NSString stringWithFormat:@"{\"callUUID\":\"call-1\"%@}", field],
-                         transaction == [NSNull null] ? nil : transaction);
-                ExpectNoAudioChanges();
-                Expect(transaction == [NSNull null] ? messages.count == 0 : messages.lastObject[@"error"] != nil,
-                       "invalid muted value must return a command error when a reply was requested");
-            }
+            Reset(YES);
+            NSString *field = value.length ? [NSString stringWithFormat:@",\"muted\":%@", value] : @"";
+            SendJSON([NSString stringWithFormat:@"{\"callUUID\":\"call-1\"%@}", field], @"tx");
+            ExpectNoAudioChanges();
+            Expect(messages.lastObject[@"error"] != nil, "invalid muted value must return a command error");
+        }
+        for (id transaction in @[[NSNull null], @"", @1, @[], @{}]) {
+            Reset(YES);
+            SendJSON(@"{\"callUUID\":\"call-1\",\"muted\":false}", transaction);
+            ExpectNoAudioChanges();
+            Expect(connectionFailures == 1 && callLookups == 0 && messages.count == 0,
+                   "malformed transaction must fail the connection before lookup or reply");
         }
         for (NSNumber *muted in @[@YES, @NO]) {
             Reset(YES);
@@ -114,11 +124,14 @@ int main(void) {
         SendJSON(@"{\"callUUID\":\"absent\",\"muted\":true}", @"tx");
         ExpectNoAudioChanges();
         Expect([messages.lastObject[@"outcome"] isEqual:@"absent"], "absent call remains an explicit outcome");
+        Reset(YES);
+        SendJSON(@"{\"callUUID\":\"  call-1  \",\"muted\":true}", @"tx");
+        Expect(callLookups == 1 && currentCall.isMuted, "lookup must trim the supplied UUID");
         for (NSString *value in @[@"null", @"1", @"[]", @"{}", @"\"\""]) {
             Reset(YES);
             SendJSON([NSString stringWithFormat:@"{\"callUUID\":%@,\"muted\":true}", value], @"tx");
             ExpectNoAudioChanges();
-            Expect([messages.lastObject[@"outcome"] isEqual:@"absent"],
+            Expect(messages.count == 1 && [messages.lastObject[@"outcome"] isEqual:@"absent"],
                    "non-string callUUID must be absent before audio changes");
             Expect(callLookups == 0, "invalid callUUID must never reach TelephonyUtilities");
         }

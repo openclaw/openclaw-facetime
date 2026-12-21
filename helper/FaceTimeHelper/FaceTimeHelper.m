@@ -102,12 +102,16 @@ static BOOL IsVerifiedFaceTimeCall(TUCall *call) {
     return [CallTransportEvidence(call)[@"kind"] isEqualToString:@"facetime"];
 }
 
-static NSString *RequiredCallUUIDString(id value) {
-    if (![value isKindOfClass:[NSString class]]) {
-        return nil;
+static TUCall *FindCallOrReplyAbsent(NSDictionary *data, NSString *transaction, NetworkController *controller) {
+    id value = data[@"callUUID"];
+    NSString *uuid = [value isKindOfClass:[NSString class]]
+        ? [value stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]
+        : nil;
+    TUCall *call = uuid.length > 0 ? [[TUCallCenter sharedInstance] callWithCallUUID:uuid] : nil;
+    if (call == nil) {
+        [controller sendMessage:@{@"transactionId": transaction, @"outcome": @"absent", @"found": @NO}];
     }
-    NSString *uuid = [value stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    return uuid.length > 0 ? uuid : nil;
+    return call;
 }
 
 static BOOL ApplyOutboundSafetyMute(TUCall *call) {
@@ -564,12 +568,10 @@ FACETIMEHELPER *plugin;
 
     NSString *event = dictionary[@"action"];
     NSDictionary *data = dictionary[@"data"];
-    NSString *transaction = nil;
-    if ([dictionary[@"transactionId"] isKindOfClass:[NSString class]]) {
-        transaction = dictionary[@"transactionId"];
-    }
+    NSString *transaction = dictionary[@"transactionId"];
     if (![event isKindOfClass:[NSString class]] || event.length == 0 ||
-        ![data isKindOfClass:[NSDictionary class]] || transaction.length == 0) {
+        ![data isKindOfClass:[NSDictionary class]] ||
+        ![transaction isKindOfClass:[NSString class]] || transaction.length == 0) {
         [controller failConnection];
         return;
     }
@@ -577,29 +579,20 @@ FACETIMEHELPER *plugin;
     DLog("FACETIMEHELPER: Authenticated action received: %{public}@", event);
 
     if ([event isEqualToString:@"answer-call"]) {
-        NSString *callUUID = RequiredCallUUIDString(data[@"callUUID"]);
-        TUCall *call = callUUID != nil ? [[TUCallCenter sharedInstance] callWithCallUUID:callUUID] : nil;
-
+        TUCall *call = FindCallOrReplyAbsent(data, transaction, controller);
         if (call == nil) {
-            if (transaction != nil) {
-                [controller sendMessage: @{@"transactionId": transaction, @"outcome": @"absent", @"found": @NO}];
-            }
             return;
         }
         if ([call callStatus] != 4) {
-            if (transaction != nil) {
-                [controller sendMessage: @{@"transactionId": transaction, @"error": @"Call is not waiting to be answered!"}];
-            }
+            [controller sendMessage: @{@"transactionId": transaction, @"error": @"Call is not waiting to be answered!"}];
             return;
         }
         if (!IsVerifiedFaceTimeCall(call)) {
-            if (transaction != nil) {
-                [controller sendMessage: @{
-                    @"transactionId": transaction,
-                    @"error": @"Call transport is not verified FaceTime",
-                    @"transport": CallTransportEvidence(call),
-                }];
-            }
+            [controller sendMessage: @{
+                @"transactionId": transaction,
+                @"error": @"Call transport is not verified FaceTime",
+                @"transport": CallTransportEvidence(call),
+            }];
             return;
         }
 
@@ -618,46 +611,35 @@ FACETIMEHELPER *plugin;
             }
         }
         if (![call isMuted] || ![call isUplinkMuted]) {
-            if (transaction != nil) {
-                [controller sendMessage: @{
-                    @"transactionId": transaction,
-                    @"error": @"FaceTime did not confirm a muted uplink before answer",
-                    @"muted": @([call isMuted]),
-                    @"is_uplink_muted": @([call isUplinkMuted]),
-                }];
-            }
-            return;
-        }
-        [[TUCallCenter sharedInstance] answerOrJoinCall:call];
-        if (transaction != nil) {
             [controller sendMessage: @{
                 @"transactionId": transaction,
-                @"outcome": @"answered-muted",
+                @"error": @"FaceTime did not confirm a muted uplink before answer",
                 @"muted": @([call isMuted]),
                 @"is_uplink_muted": @([call isUplinkMuted]),
             }];
+            return;
         }
+        [[TUCallCenter sharedInstance] answerOrJoinCall:call];
+        [controller sendMessage: @{
+            @"transactionId": transaction,
+            @"outcome": @"answered-muted",
+            @"muted": @([call isMuted]),
+            @"is_uplink_muted": @([call isUplinkMuted]),
+        }];
     } else if ([event isEqualToString:@"leave-call"]) {
-        NSString *callUUID = RequiredCallUUIDString(data[@"callUUID"]);
-        TUCall *call = callUUID != nil ? [[TUCallCenter sharedInstance] callWithCallUUID:callUUID] : nil;
-
+        TUCall *call = FindCallOrReplyAbsent(data, transaction, controller);
         if (call == nil) {
-            if (transaction != nil) {
-                [controller sendMessage: @{@"transactionId": transaction, @"outcome": @"absent", @"found": @NO}];
-            }
             return;
         }
 
         // Outbound dialing can still be ringing when shutdown needs to cancel it.
         // TUCallCenter owns disconnection for every live call status.
         [[TUCallCenter sharedInstance] disconnectCall:call];
-        if (transaction != nil) {
-            [controller sendMessage: @{
-                @"transactionId": transaction,
-                @"outcome": @"termination-requested",
-                @"call_uuid": [call callUUID] ?: [NSNull null],
-            }];
-        }
+        [controller sendMessage: @{
+            @"transactionId": transaction,
+            @"outcome": @"termination-requested",
+            @"call_uuid": [call callUUID] ?: [NSNull null],
+        }];
     } else if ([event isEqualToString:@"inspect-call"]) {
         NSArray *aliases = [data[@"callUUIDs"] isKindOfClass:[NSArray class]]
             ? data[@"callUUIDs"]
@@ -672,44 +654,31 @@ FACETIMEHELPER *plugin;
                 break;
             }
         }
-        if (transaction != nil) {
-            [controller sendMessage: @{
-                @"transactionId": transaction,
-                @"outcome": matchedCall == nil ? @"absent" : @"present",
-                @"found": @(matchedCall != nil),
-                @"call_uuid": [matchedCall callUUID] ?: [NSNull null],
-                @"call_status": matchedCall == nil ? [NSNull null] : @([matchedCall callStatus]),
-            }];
-        }
+        [controller sendMessage: @{
+            @"transactionId": transaction,
+            @"outcome": matchedCall == nil ? @"absent" : @"present",
+            @"found": @(matchedCall != nil),
+            @"call_uuid": [matchedCall callUUID] ?: [NSNull null],
+            @"call_status": matchedCall == nil ? [NSNull null] : @([matchedCall callStatus]),
+        }];
     } else if ([event isEqualToString:@"safety-mute"]) {
-        NSString *callUUID = RequiredCallUUIDString(data[@"callUUID"]);
-        TUCall *call = callUUID != nil ? [[TUCallCenter sharedInstance] callWithCallUUID:callUUID] : nil;
+        TUCall *call = FindCallOrReplyAbsent(data, transaction, controller);
         if (call == nil) {
-            if (transaction != nil) {
-                [controller sendMessage: @{@"transactionId": transaction, @"outcome": @"absent", @"found": @NO}];
-            }
             return;
         }
         [call setDownlinkMuted:YES];
         [call setMuted:YES];
         [call setUplinkMuted:YES];
-        if (transaction != nil) {
-            [controller sendMessage: @{
-                @"transactionId": transaction,
-                @"outcome": @"safe-muted",
-                @"downlink_muted": [NSNumber numberWithBool:[call isDownlinkMuted]],
-                @"muted": [NSNumber numberWithBool:[call isMuted]],
-                @"is_uplink_muted": [NSNumber numberWithBool:[call isUplinkMuted]],
-            }];
-        }
+        [controller sendMessage: @{
+            @"transactionId": transaction,
+            @"outcome": @"safe-muted",
+            @"downlink_muted": [NSNumber numberWithBool:[call isDownlinkMuted]],
+            @"muted": [NSNumber numberWithBool:[call isMuted]],
+            @"is_uplink_muted": [NSNumber numberWithBool:[call isUplinkMuted]],
+        }];
     } else if ([event isEqualToString:@"set-muted"]) {
-        NSString *callUUID = RequiredCallUUIDString(data[@"callUUID"]);
-        TUCall *call = callUUID != nil ? [[TUCallCenter sharedInstance] callWithCallUUID:callUUID] : nil;
-
+        TUCall *call = FindCallOrReplyAbsent(data, transaction, controller);
         if (call == nil) {
-            if (transaction != nil) {
-                [controller sendMessage: @{@"transactionId": transaction, @"outcome": @"absent", @"found": @NO}];
-            }
             return;
         }
 
@@ -717,59 +686,46 @@ FACETIMEHELPER *plugin;
         // JSON numbers also bridge to NSNumber; only CFBoolean authorizes a mute change.
         if (![mutedValue isKindOfClass:[NSNumber class]] ||
             CFGetTypeID((__bridge CFTypeRef)mutedValue) != CFBooleanGetTypeID()) {
-            if (transaction != nil) {
-                [controller sendMessage: @{
-                    @"transactionId": transaction,
-                    @"error": @"muted must be a boolean",
-                }];
-            }
+            [controller sendMessage: @{
+                @"transactionId": transaction,
+                @"error": @"muted must be a boolean",
+            }];
             return;
         }
         BOOL muted = [mutedValue boolValue];
         if (!muted && !IsVerifiedFaceTimeCall(call)) {
-            if (transaction != nil) {
-                [controller sendMessage: @{
-                    @"transactionId": transaction,
-                    @"error": @"Call transport is not verified FaceTime",
-                    @"transport": CallTransportEvidence(call),
-                }];
-            }
+            [controller sendMessage: @{
+                @"transactionId": transaction,
+                @"error": @"Call transport is not verified FaceTime",
+                @"transport": CallTransportEvidence(call),
+            }];
             return;
         }
         BOOL didSetMuted = [call setMuted:muted];
         [call setUplinkMuted:muted];
         NSDictionary *conversationAudioResult = [self startConversationAudioForCall:call muted:muted preserveVideo:NO];
-        if (transaction != nil) {
-            NSMutableDictionary *response = [@{
-                @"transactionId": transaction,
-                @"outcome": muted ? @"safe-muted" : @"media-configured",
-                @"muted": [NSNumber numberWithBool:[call isMuted]],
-                @"is_sending_audio": [NSNumber numberWithBool:[call isSendingAudio]],
-                @"is_sending_transmission": [NSNumber numberWithBool:[call isSendingTransmission]],
-                @"is_uplink_muted": [NSNumber numberWithBool:[call isUplinkMuted]],
-                @"ok": [NSNumber numberWithBool:didSetMuted],
-            } mutableCopy];
-            [response addEntriesFromDictionary:conversationAudioResult];
-            [controller sendMessage: response];
-        }
+        NSMutableDictionary *response = [@{
+            @"transactionId": transaction,
+            @"outcome": muted ? @"safe-muted" : @"media-configured",
+            @"muted": [NSNumber numberWithBool:[call isMuted]],
+            @"is_sending_audio": [NSNumber numberWithBool:[call isSendingAudio]],
+            @"is_sending_transmission": [NSNumber numberWithBool:[call isSendingTransmission]],
+            @"is_uplink_muted": [NSNumber numberWithBool:[call isUplinkMuted]],
+            @"ok": [NSNumber numberWithBool:didSetMuted],
+        } mutableCopy];
+        [response addEntriesFromDictionary:conversationAudioResult];
+        [controller sendMessage: response];
     } else if ([event isEqualToString:@"start-transmission"]) {
-        NSString *callUUID = RequiredCallUUIDString(data[@"callUUID"]);
-        TUCall *call = callUUID != nil ? [[TUCallCenter sharedInstance] callWithCallUUID:callUUID] : nil;
-
+        TUCall *call = FindCallOrReplyAbsent(data, transaction, controller);
         if (call == nil) {
-            if (transaction != nil) {
-                [controller sendMessage: @{@"transactionId": transaction, @"outcome": @"absent", @"found": @NO}];
-            }
             return;
         }
         if (!IsVerifiedFaceTimeCall(call)) {
-            if (transaction != nil) {
-                [controller sendMessage: @{
-                    @"transactionId": transaction,
-                    @"error": @"Call transport is not verified FaceTime",
-                    @"transport": CallTransportEvidence(call),
-                }];
-            }
+            [controller sendMessage: @{
+                @"transactionId": transaction,
+                @"error": @"Call transport is not verified FaceTime",
+                @"transport": CallTransportEvidence(call),
+            }];
             return;
         }
 
@@ -800,34 +756,28 @@ FACETIMEHELPER *plugin;
             }
         }
         NSDictionary *conversationAudioResult = [self startConversationAudioForCall:call muted:NO preserveVideo:preserveVideo];
-        if (transaction != nil) {
-            NSMutableDictionary *response = [@{
-                @"transactionId": transaction,
-                @"outcome": @"media-active",
-                @"muted": [NSNumber numberWithBool:[call isMuted]],
-                @"is_sending_audio": [NSNumber numberWithBool:[call isSendingAudio]],
-                @"is_sending_transmission": [NSNumber numberWithBool:[call isSendingTransmission]],
-                @"is_uplink_muted": [NSNumber numberWithBool:[call isUplinkMuted]],
-            } mutableCopy];
-            [response addEntriesFromDictionary:conversationAudioResult];
-            [controller sendMessage: response];
-        }
+        NSMutableDictionary *response = [@{
+            @"transactionId": transaction,
+            @"outcome": @"media-active",
+            @"muted": [NSNumber numberWithBool:[call isMuted]],
+            @"is_sending_audio": [NSNumber numberWithBool:[call isSendingAudio]],
+            @"is_sending_transmission": [NSNumber numberWithBool:[call isSendingTransmission]],
+            @"is_uplink_muted": [NSNumber numberWithBool:[call isUplinkMuted]],
+        } mutableCopy];
+        [response addEntriesFromDictionary:conversationAudioResult];
+        [controller sendMessage: response];
     } else if ([event isEqualToString:@"start-call"]) {
         NSString *handle = [data[@"handle"] isKindOfClass:[NSString class]] ? data[@"handle"] : nil;
         NSString *mode = [data[@"mode"] isKindOfClass:[NSString class]] ? data[@"mode"] : nil;
         NSString *dialID = [data[@"dialID"] isKindOfClass:[NSString class]] ? data[@"dialID"] : nil;
         if (handle.length == 0 || dialID.length == 0 || !([mode isEqualToString:@"audio"] || [mode isEqualToString:@"video"])) {
-            if (transaction != nil) {
-                [controller sendMessage: @{@"transactionId": transaction, @"error": @"Valid handle, mode, and dial ID are required"}];
-            }
+            [controller sendMessage: @{@"transactionId": transaction, @"error": @"Valid handle, mode, and dial ID are required"}];
             return;
         }
 
         TUCallCenter *callCenter = [TUCallCenter sharedInstance];
         if ([[callCenter currentCalls] count] > 0) {
-            if (transaction != nil) {
-                [controller sendMessage: @{@"transactionId": transaction, @"error": @"Another call is already active"}];
-            }
+            [controller sendMessage: @{@"transactionId": transaction, @"error": @"Another call is already active"}];
             return;
         }
 
@@ -836,9 +786,7 @@ FACETIMEHELPER *plugin;
         NSURL *URL = [NSURL URLWithString:[NSString stringWithFormat:@"%@://%@", scheme, escapedHandle]];
         Class dialRequestClass = NSClassFromString(@"TUDialRequest");
         if (URL == nil || dialRequestClass == Nil || ![dialRequestClass instancesRespondToSelector:@selector(initWithURL:)]) {
-            if (transaction != nil) {
-                [controller sendMessage: @{@"transactionId": transaction, @"error": @"TUDialRequest is unavailable"}];
-            }
+            [controller sendMessage: @{@"transactionId": transaction, @"error": @"TUDialRequest is unavailable"}];
             return;
         }
 
@@ -851,25 +799,19 @@ FACETIMEHELPER *plugin;
                 NSString *reason = request.validityErrors.count > 0
                     ? [request.validityErrors componentsJoinedByString:@"; "]
                     : @"Dial request is invalid";
-                if (transaction != nil) {
-                    [controller sendMessage: @{@"transactionId": transaction, @"error": reason}];
-                }
+                [controller sendMessage: @{@"transactionId": transaction, @"error": reason}];
                 return;
             }
             if (![callCenter respondsToSelector:@selector(dialWithRequest:)] ||
                 ([callCenter respondsToSelector:@selector(canDialWithRequest:)] && ![callCenter canDialWithRequest:request])) {
-                if (transaction != nil) {
-                    [controller sendMessage: @{@"transactionId": transaction, @"error": @"FaceTime cannot dial this request"}];
-                }
+                [controller sendMessage: @{@"transactionId": transaction, @"error": @"FaceTime cannot dial this request"}];
                 return;
             }
         } @catch (NSException *exception) {
-            if (transaction != nil) {
-                [controller sendMessage: @{
-                    @"transactionId": transaction,
-                    @"error": exception.reason ?: @"FaceTime dial failed",
-                }];
-            }
+            [controller sendMessage: @{
+                @"transactionId": transaction,
+                @"error": exception.reason ?: @"FaceTime dial failed",
+            }];
             return;
         }
 
@@ -877,25 +819,21 @@ FACETIMEHELPER *plugin;
         @try {
             call = [callCenter dialWithRequest:request];
         } @catch (NSException *exception) {
-            if (transaction != nil) {
-                [controller sendMessage: @{
-                    @"transactionId": transaction,
-                    @"error": exception.reason ?: @"FaceTime dial outcome is unknown",
-                    @"ambiguous": @YES,
-                    @"dial_id": dialID,
-                }];
-            }
+            [controller sendMessage: @{
+                @"transactionId": transaction,
+                @"error": exception.reason ?: @"FaceTime dial outcome is unknown",
+                @"ambiguous": @YES,
+                @"dial_id": dialID,
+            }];
             return;
         }
         if (call == nil) {
-            if (transaction != nil) {
-                [controller sendMessage: @{
-                    @"transactionId": transaction,
-                    @"error": @"FaceTime did not return an outbound call identity",
-                    @"ambiguous": @YES,
-                    @"dial_id": dialID,
-                }];
-            }
+            [controller sendMessage: @{
+                @"transactionId": transaction,
+                @"error": @"FaceTime did not return an outbound call identity",
+                @"ambiguous": @YES,
+                @"dial_id": dialID,
+            }];
             return;
         }
         OutboundCallsByDialID[dialID] = call;
@@ -913,17 +851,15 @@ FACETIMEHELPER *plugin;
 
         if (!ApplyOutboundSafetyMute(call)) {
             [[TUCallCenter sharedInstance] disconnectCall:call];
-            if (transaction != nil) {
-                [controller sendMessage: @{
-                    @"transactionId": transaction,
-                    @"error": @"Outbound call transport or safety mute could not be verified",
-                    @"ambiguous": @YES,
-                    @"dial_id": dialID,
-                    @"call_uuid": [call callUUID] ?: [NSNull null],
-                    @"proxy_identifier": [call uniqueProxyIdentifier] ?: [NSNull null],
-                    @"transport": CallTransportEvidence(call),
-                }];
-            }
+            [controller sendMessage: @{
+                @"transactionId": transaction,
+                @"error": @"Outbound call transport or safety mute could not be verified",
+                @"ambiguous": @YES,
+                @"dial_id": dialID,
+                @"call_uuid": [call callUUID] ?: [NSNull null],
+                @"proxy_identifier": [call uniqueProxyIdentifier] ?: [NSNull null],
+                @"transport": CallTransportEvidence(call),
+            }];
             return;
         }
 
@@ -932,61 +868,53 @@ FACETIMEHELPER *plugin;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             TUCall *stableCall = LiveOutboundCall(dialID, nil, nil);
             if (stableCall == nil) {
-                if (transaction != nil) {
-                    [controller sendMessage: @{
-                        @"transactionId": transaction,
-                        @"error": @"FaceTime ended the outbound call before it could ring",
-                        @"ambiguous": @YES,
-                        @"dial_id": dialID,
-                        @"call_uuid": [call callUUID] ?: [NSNull null],
-                        @"proxy_identifier": [call uniqueProxyIdentifier] ?: [NSNull null],
-                    }];
-                }
+                [controller sendMessage: @{
+                    @"transactionId": transaction,
+                    @"error": @"FaceTime ended the outbound call before it could ring",
+                    @"ambiguous": @YES,
+                    @"dial_id": dialID,
+                    @"call_uuid": [call callUUID] ?: [NSNull null],
+                    @"proxy_identifier": [call uniqueProxyIdentifier] ?: [NSNull null],
+                }];
                 return;
             }
             OutboundCallsByDialID[dialID] = stableCall;
             if (!ApplyOutboundSafetyMute(stableCall)) {
                 [[TUCallCenter sharedInstance] disconnectCall:stableCall];
-                if (transaction != nil) {
-                    [controller sendMessage: @{
-                        @"transactionId": transaction,
-                        @"error": @"Outbound safety mute was not retained while ringing",
-                        @"ambiguous": @YES,
-                        @"dial_id": dialID,
-                        @"call_uuid": [stableCall callUUID] ?: [NSNull null],
-                        @"proxy_identifier": [stableCall uniqueProxyIdentifier] ?: [NSNull null],
-                        @"transport": CallTransportEvidence(stableCall),
-                    }];
-                }
+                [controller sendMessage: @{
+                    @"transactionId": transaction,
+                    @"error": @"Outbound safety mute was not retained while ringing",
+                    @"ambiguous": @YES,
+                    @"dial_id": dialID,
+                    @"call_uuid": [stableCall callUUID] ?: [NSNull null],
+                    @"proxy_identifier": [stableCall uniqueProxyIdentifier] ?: [NSNull null],
+                    @"transport": CallTransportEvidence(stableCall),
+                }];
                 return;
             }
             @try {
                 [self emitCallStatus:stableCall];
-                if (transaction != nil) {
-                    [controller sendMessage: @{
-                        @"transactionId": transaction,
-                        @"dial_id": dialID,
-                        @"call_uuid": [stableCall callUUID] ?: [NSNull null],
-                        @"proxy_identifier": [stableCall uniqueProxyIdentifier] ?: [NSNull null],
-                        @"handle": handle,
-                        @"mode": mode,
-                        @"muted": @([stableCall isMuted]),
-                        @"is_uplink_muted": @([stableCall isUplinkMuted]),
-                        @"transport": CallTransportEvidence(stableCall),
-                    }];
-                }
+                [controller sendMessage: @{
+                    @"transactionId": transaction,
+                    @"dial_id": dialID,
+                    @"call_uuid": [stableCall callUUID] ?: [NSNull null],
+                    @"proxy_identifier": [stableCall uniqueProxyIdentifier] ?: [NSNull null],
+                    @"handle": handle,
+                    @"mode": mode,
+                    @"muted": @([stableCall isMuted]),
+                    @"is_uplink_muted": @([stableCall isUplinkMuted]),
+                    @"transport": CallTransportEvidence(stableCall),
+                }];
             } @catch (NSException *exception) {
                 DLog("FACETIMEHELPER: outbound acknowledgement failed: %{public}@", exception.reason);
-                if (transaction != nil) {
-                    [controller sendMessage: @{
-                        @"transactionId": transaction,
-                        @"error": exception.reason ?: @"FaceTime outbound acknowledgement failed",
-                        @"ambiguous": @YES,
-                        @"dial_id": dialID,
-                        @"call_uuid": [stableCall callUUID] ?: [NSNull null],
-                        @"proxy_identifier": [stableCall uniqueProxyIdentifier] ?: [NSNull null],
-                    }];
-                }
+                [controller sendMessage: @{
+                    @"transactionId": transaction,
+                    @"error": exception.reason ?: @"FaceTime outbound acknowledgement failed",
+                    @"ambiguous": @YES,
+                    @"dial_id": dialID,
+                    @"call_uuid": [stableCall callUUID] ?: [NSNull null],
+                    @"proxy_identifier": [stableCall uniqueProxyIdentifier] ?: [NSNull null],
+                }];
             }
         });
     } else if ([event isEqualToString:@"find-outgoing-call"]) {
@@ -1011,15 +939,13 @@ FACETIMEHELPER *plugin;
             }
         }
         BOOL retainedDial = dialID.length > 0 && OutboundCallsByDialID[dialID] != nil;
-        if (transaction != nil) {
-            [controller sendMessage: @{
-                @"transactionId": transaction,
-                @"found": [NSNumber numberWithBool:matchedCall != nil],
-                @"retained_outbound_dial": [NSNumber numberWithBool:retainedDial],
-                @"call_uuid": [matchedCall callUUID] ?: [NSNull null],
-                @"proxy_identifier": [matchedCall uniqueProxyIdentifier] ?: [NSNull null],
-            }];
-        }
+        [controller sendMessage: @{
+            @"transactionId": transaction,
+            @"found": [NSNumber numberWithBool:matchedCall != nil],
+            @"retained_outbound_dial": [NSNumber numberWithBool:retainedDial],
+            @"call_uuid": [matchedCall callUUID] ?: [NSNull null],
+            @"proxy_identifier": [matchedCall uniqueProxyIdentifier] ?: [NSNull null],
+        }];
     } else if ([event isEqualToString:@"cancel-outgoing-call"]) {
         NSString *dialID = [data[@"dialID"] isKindOfClass:[NSString class]] ? data[@"dialID"] : @"";
         NSString *expectedCallUUID = [data[@"callUUID"] isKindOfClass:[NSString class]]
@@ -1045,23 +971,19 @@ FACETIMEHELPER *plugin;
         }
         BOOL tombstoned = retainedDial && matchedCall == nil;
         BOOL cancelled = matchedCall != nil || tombstoned;
-        if (transaction != nil) {
-            [controller sendMessage: @{
-                @"transactionId": transaction,
-                @"found": [NSNumber numberWithBool:matchedCall != nil],
-                @"cancelled": [NSNumber numberWithBool:cancelled],
-                @"tombstoned": [NSNumber numberWithBool:tombstoned],
-                @"call_uuid": [matchedCall callUUID] ?: [NSNull null],
-                @"proxy_identifier": [matchedCall uniqueProxyIdentifier] ?: [NSNull null],
-            }];
-        }
+        [controller sendMessage: @{
+            @"transactionId": transaction,
+            @"found": [NSNumber numberWithBool:matchedCall != nil],
+            @"cancelled": [NSNumber numberWithBool:cancelled],
+            @"tombstoned": [NSNumber numberWithBool:tombstoned],
+            @"call_uuid": [matchedCall callUUID] ?: [NSNull null],
+            @"proxy_identifier": [matchedCall uniqueProxyIdentifier] ?: [NSNull null],
+        }];
     } else {
-        if (transaction != nil) {
-            [controller sendMessage: @{
-                @"transactionId": transaction,
-                @"error": @"Unknown action",
-            }];
-        }
+        [controller sendMessage: @{
+            @"transactionId": transaction,
+            @"error": @"Unknown action",
+        }];
     }
 }
 
