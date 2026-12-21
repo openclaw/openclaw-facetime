@@ -24,6 +24,9 @@ private final class ProcessTap: CarrierSuppressionTap {
   func start() throws {}
   func stop() { self.stopped = true }
 }
+
+private let safeCloseFrame = Data([4, 0, 0, 0, 4, 0, 0, 0, 0])
+
 private final class Fixture: @unchecked Sendable {
   let lifecycle = CaptureLifecycle()
   var owner: CaptureCarrierOwner!
@@ -48,12 +51,9 @@ private func discoverActiveOwner(requestedNames: Set<String>, requireCompleteSna
 private func startProcessTap(_ process: AudioProcess, lifecycle: CaptureLifecycle) throws -> ProcessTap {
   try ProcessTap(processObjectIDs: [process.objectID], lifecycle: lifecycle)
 }
-private final class NativePlayback {
-  func enqueue(_ audio: Data) { preconditionFailure("unexpected playback") }
-  func markDrain(generation: UInt32) { preconditionFailure("unexpected playback") }
-  func clear(generation: UInt32) { preconditionFailure("unexpected playback") }
-}
+
 /* OPENCLAW_PARENT_READER */
+
 private func settleCapturedCarrier(_ process: AudioProcess) -> Bool {
   fixture.settleAttempts += 1
   precondition(fixture.taps.allSatisfy { !$0.stopped }, "settlement must precede tap release")
@@ -70,8 +70,8 @@ private func usleep(_ duration: UInt32) -> Int32 {
     precondition(fixture.taps.allSatisfy { !$0.stopped }, "failed settlement released suppression")
     precondition(!fixture.owner.stopCaptures(), "cleanup overrode unsettled ownership")
     let attempts = fixture.settleAttempts
-    fixture.lifecycle.handleUnexpectedParentEOF()
-    fixture.lifecycle.requestStop()
+    fixture.lifecycle.parentLoss.handleUnexpectedParentEOF()
+    fixture.lifecycle.parentLoss.requestStop()
     precondition(fixture.settleAttempts == attempts, "concurrent EOF started duplicate settlement")
     precondition(!fixture.lifecycle.state().stopping, "concurrent stop escaped settlement")
     fixture.allowSettlement = true
@@ -116,11 +116,10 @@ private enum DispatchSource {
 }
 private func drainParentControl(_ lifecycle: CaptureLifecycle) async {
   await withCheckedContinuation { continuation in
-    let reader = ParentCommandReader(markCloseSafe: { lifecycle.markCloseSafe() }) {
-      lifecycle.handleUnexpectedParentEOF()
+    startReadingParentCommands(markCloseSafe: { lifecycle.parentLoss.markCloseSafe() }) {
+      lifecycle.parentLoss.handleUnexpectedParentEOF()
       continuation.resume()
     }
-    reader.start()
   }
 }
 private enum Task {
@@ -137,7 +136,7 @@ private enum Task {
       precondition(fixture.monitorTicks == 2 && fixture.taps.count == 2,
                    "stdout failure disabled successor suppression while control remained open")
       precondition(fixture.taps.allSatisfy { !$0.stopped } && fixture.settleAttempts == 0)
-      try fixture.control.fileHandleForWriting.write(contentsOf: Data([4, 0, 0, 0, 4, 0, 0, 0, 0]))
+      try fixture.control.fileHandleForWriting.write(contentsOf: safeCloseFrame)
       try fixture.control.fileHandleForWriting.close()
       await drainParentControl(fixture.lifecycle)
     }
@@ -168,21 +167,30 @@ private struct CapturePipeLossChecks {
       ContinuousClock.now = .init(offset: .zero)
       fixture.monitorHandoff = scenario == 2
       let lifecycle = fixture.lifecycle
-      let selected = [fixture.active!]
-      let currentProcess = selected[0]
+      let currentProcess = fixture.active!
       let requestedNames: Set<String> = ["facetime"]
 /* OPENCLAW_OWNER_SETUP */
       fixture.owner = ownerRef
-      lifecycle.requestStop()
+      lifecycle.parentLoss.requestStop()
       precondition(!lifecycle.state().stopping, "signal cannot release suppression before control intent")
       let control = Pipe()
       fixture.control = control
       let savedStdin = dup(STDIN_FILENO)
       precondition(savedStdin >= 0 && dup2(control.fileHandleForReading.fileDescriptor, STDIN_FILENO) >= 0)
-      if safeClose && !fixture.monitorHandoff {
+      // Old playback frames can contain marker bytes. Only a complete type 4
+      // frame with a four-byte payload authorizes a safe close.
+      var ignored = Data([1, 0, 0, 0, 9]) + safeCloseFrame
+      for type: UInt8 in [2, 3, 99] {
+        ignored.append(contentsOf: [type, 0, 0, 0, 4, 0, 0, 0, 1])
+      }
+      ignored.append(contentsOf: [4, 0, 0, 0, 1, 0])
+      try control.fileHandleForWriting.write(contentsOf: ignored)
+      if !safeClose {
+        try control.fileHandleForWriting.write(contentsOf: safeCloseFrame.dropLast())
+      } else if !fixture.monitorHandoff {
         // Queue the real marker before stdout closes, but delay the control
         // reader to reproduce the cross-pipe scheduling race deterministically.
-        try control.fileHandleForWriting.write(contentsOf: Data([4, 0, 0, 0, 4, 0, 0, 0, 0]))
+        try control.fileHandleForWriting.write(contentsOf: safeCloseFrame)
       }
       if !fixture.monitorHandoff { try control.fileHandleForWriting.close() }
       let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: true)!
@@ -204,12 +212,12 @@ private struct CapturePipeLossChecks {
       close(savedStdout)
       try pipe.fileHandleForWriting.close()
       precondition(lifecycle.state().failure != nil && !lifecycle.state().stopping)
-      lifecycle.requestStop()
+      lifecycle.parentLoss.requestStop()
       precondition(!lifecycle.state().stopping, "signal cannot overtake a queued safe-close marker")
       precondition(fixture.settleAttempts == 0 && fixture.taps.allSatisfy { !$0.stopped },
                    "stdout failure must not overtake queued control intent")
       if fixture.monitorHandoff {
-        try await waitForTerminationSignal(lifecycle, process: selected[0], requestedNames: requestedNames, ownerRef: ownerRef)
+        try await waitForTerminationSignal(lifecycle, process: currentProcess, requestedNames: requestedNames, ownerRef: ownerRef)
       } else {
         await drainParentControl(lifecycle)
       }
@@ -220,7 +228,7 @@ private struct CapturePipeLossChecks {
       precondition(fixture.settleAttempts == (safeClose ? 0 : 2))
       precondition(fixture.retryTicks == (safeClose ? 0 : 13))
       precondition(fixture.taps.allSatisfy { $0.stopped == (!safeClose || fixture.monitorHandoff) })
-      try await waitForTerminationSignal(lifecycle, process: selected[0], requestedNames: requestedNames, ownerRef: ownerRef)
+      try await waitForTerminationSignal(lifecycle, process: currentProcess, requestedNames: requestedNames, ownerRef: ownerRef)
       precondition(fixture.taps.allSatisfy(\.stopped))
     }
     fputs("PASS: real PCM pipe loss retains suppression through failed settlement and honors safe-close\n", stderr)
