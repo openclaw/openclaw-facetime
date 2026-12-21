@@ -6,35 +6,31 @@ here. Published versions are listed in
 
 ## Unreleased
 
+## 0.2.1 - 2026-12-21
+
+**Highlights:** Smaller native binaries drop unused playback code and two helper dependencies. The development harness picks up Node.js security fixes for CVE-2026-143945 and the eMudhra incident.
+
+### Changed
+
+- Reduce the size of the capture executable and helper by removing the unused playback engine and dropping direct links to IMCore and CoreServices. The Gateway continues to handle playback through SoX. (#94)
+
 ### Fixed
 
-- Update the development harness to pnpm 12.30.1 and Vite 8.4.4, test on Node.js 22.24.0 and 24.24.0, and refresh CodeQL to 4.39.7 and the GitHub App token action to 3.5.0.
-
 - Update the development harness to pnpm 11.28.13 and Vite 8.4.1. CI now tests Node.js 22.23.5, 24.22.3, and 26.15.1. The Node.js 26 update includes the fix for CVE-2026-143945. Native runtime requirements are unchanged.
-
-- Refresh the pinned Node.js setup action to 7.2.0 while preserving the patched CI Node matrix and two-day dependency cooldown. Thanks @dependabot. (#89)
-
-- Refresh the private Vitest harness to 5.1.2 and paired CodeQL actions to 4.39.5 while retaining the two-day dependency cooldown and native runtime contract. Thanks @dependabot.
-
-- Run main CodeQL analysis on the existing weekly schedule instead of every push, preserving PR scans and independent manual runs.
-
-- Update the private Vitest harness to 5.1.1 after the two-day dependency cooldown.
-
-- Refresh the private Vitest harness to 5.1.0, pnpm setup action to 6.1.1, and paired CodeQL actions to 4.39.3 while preserving the two-day dependency cooldown and supported Node.js versions.
-
-- Stop a stuck release validate job after 30 minutes, and stop a stuck verify or publish job after 60 minutes, instead of holding the release group until the 360 minute default. Thanks @SebTardif. (#76)
-
-- Restore default code-owner review routing after the maintainer team rename.
-
-- Trust the current vincentkoc SSH signing key for release tags while retaining existing trusted keys.
-
-- Update CodeQL security analysis to 4.39.1 while retaining the documented macOS 26 Swift tracing exception. Thanks @dependabot! (#71)
-
-- Update the private harness Vite override to 8.3.5 after the two-day dependency cooldown.
-
 - Select patched Node.js versions in the CI harness to reject the disclosed eMudhra incident keys. Thanks @joshavant. (#70)
 - Fix native release publication on macOS Bash 3.2 and allow separately signed recovery tags to finish an uncreated release from its unchanged version tag.
+- Stop a stuck release validate job after 30 minutes, and stop a stuck verify or publish job after 60 minutes, instead of holding the release group until the 360 minute default. Thanks @SebTardif. (#76)
+- Update the development harness to pnpm 12.30.1 and Vite 8.4.4, test on Node.js 22.24.0 and 24.24.0, and refresh CodeQL to 4.39.7 and the GitHub App token action to 3.5.0.
+- Refresh the pinned Node.js setup action to 7.2.0 while preserving the patched CI Node matrix and two-day dependency cooldown. Thanks @dependabot. (#89)
+- Refresh the private Vitest harness to 5.1.2 and paired CodeQL actions to 4.39.5 while retaining the two-day dependency cooldown and native runtime contract. Thanks @dependabot.
 - Refresh the GitHub App token action to 3.4.0 and paired CodeQL actions to 4.39.4. Thanks @dependabot! (#83)
+- Refresh the private Vitest harness to 5.1.0, pnpm setup action to 6.1.1, and paired CodeQL actions to 4.39.3 while preserving the two-day dependency cooldown and supported Node.js versions.
+- Update the private Vitest harness to 5.1.1 after the two-day dependency cooldown.
+- Update CodeQL security analysis to 4.39.1 while retaining the documented macOS 26 Swift tracing exception. Thanks @dependabot! (#71)
+- Update the private harness Vite override to 8.3.5 after the two-day dependency cooldown.
+- Run main CodeQL analysis on the existing weekly schedule instead of every push, preserving PR scans and independent manual runs.
+- Trust the current vincentkoc SSH signing key for release tags while retaining existing trusted keys.
+- Restore default code-owner review routing after the maintainer team rename.
 
 ## 0.2.0 - 2026-10-20
 
