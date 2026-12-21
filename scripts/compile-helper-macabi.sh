@@ -70,16 +70,13 @@ for helper_arch in "${helper_arches[@]}"; do
     "${compile_flags[@]}" \
     -I "${helper_dir}/FaceTimeHelper" \
     -I "${helper_dir}/FaceTimeHelper/FaceTime" \
-    -I "${helper_dir}/FaceTimeHelper/ZKSwizzle" \
     -iframework /System/Library/PrivateFrameworks \
     "${helper_dir}/FaceTimeHelper/ConnectionAuthentication.m" \
     "${helper_dir}/FaceTimeHelper/FaceTimeHelper.m" \
     "${helper_dir}/FaceTimeHelper/NetworkController.m" \
     -framework Foundation \
-    -framework CoreServices \
     -framework Security \
     -framework TelephonyUtilities \
-    -framework IMCore \
     -o "${arch_output}"
   arch_outputs+=("${arch_output}")
 done

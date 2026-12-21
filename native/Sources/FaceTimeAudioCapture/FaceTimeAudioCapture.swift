@@ -114,9 +114,7 @@ extension AudioObjectID {
 
   fileprivate func read<T>(
     _ selector: AudioObjectPropertySelector,
-    defaultValue: T,
-    qualifierSize: UInt32 = 0,
-    qualifier: UnsafeRawPointer? = nil
+    defaultValue: T
   ) throws -> T {
     var address = AudioObjectPropertyAddress(
       mSelector: selector,
@@ -126,8 +124,8 @@ extension AudioObjectID {
     var status = AudioObjectGetPropertyDataSize(
       self,
       &address,
-      qualifierSize,
-      qualifier,
+      0,
+      nil,
       &dataSize)
     guard status == noErr else {
       throw CaptureError.coreAudio("Read property size \(selector)", status)
@@ -137,8 +135,8 @@ extension AudioObjectID {
       AudioObjectGetPropertyData(
         self,
         &address,
-        qualifierSize,
-        qualifier,
+        0,
+        nil,
         &dataSize,
         pointer)
     }
@@ -362,15 +360,23 @@ private func selectActiveOwner(_ active: [AudioProcess]) -> AudioProcess? {
   return nil
 }
 
-private func discoverActiveOwner(
+private func activeAudioOwners(
   requestedNames: Set<String>,
   requireCompleteSnapshot: Bool = false
-) throws -> AudioProcess? {
-  let active = try readAudioProcesses(requireCompleteSnapshot: requireCompleteSnapshot).filter {
+) throws -> [AudioProcess] {
+  try readAudioProcesses(requireCompleteSnapshot: requireCompleteSnapshot).filter {
     $0.runningOutput
       && requestedNames.contains($0.name.lowercased())
       && allowedSigningIdentifiers.contains($0.trustedIdentity)
   }
+}
+
+private func discoverActiveOwner(
+  requestedNames: Set<String>,
+  requireCompleteSnapshot: Bool = false
+) throws -> AudioProcess? {
+  let active = try activeAudioOwners(
+    requestedNames: requestedNames, requireCompleteSnapshot: requireCompleteSnapshot)
   if active.isEmpty { return nil }
   guard let selected = selectActiveOwner(active) else {
     let description = active.map { "\($0.name) pid=\($0.pid)" }.joined(separator: ", ")
@@ -394,11 +400,7 @@ private func waitForActiveOwner(
   let deadline = ContinuousClock.now + timeout
   var active: [AudioProcess] = []
   while ContinuousClock.now < deadline {
-    active = try readAudioProcesses().filter {
-      $0.runningOutput
-        && requestedNames.contains($0.name.lowercased())
-        && allowedSigningIdentifiers.contains($0.trustedIdentity)
-    }
+    active = try activeAudioOwners(requestedNames: requestedNames)
     if let selected = selectActiveOwner(active) {
       return selected
     }
@@ -603,7 +605,7 @@ private final class PCMWriter: @unchecked Sendable {
 private final class CaptureLifecycle: @unchecked Sendable {
   private let lock = NSLock()
   private let failureQueue = DispatchQueue(label: "ai.openclaw.facetime-capture-failure")
-  private let parentLoss = ParentLossCoordinator()
+  let parentLoss = ParentLossCoordinator()
   private var terminationSignals: [any DispatchSourceSignal] = []
   private var failure: Error?
   private lazy var captureOverflowSignal: DispatchSourceUserDataAdd = {
@@ -620,7 +622,7 @@ private final class CaptureLifecycle: @unchecked Sendable {
     for signalNumber in [SIGINT, SIGTERM] {
       signal(signalNumber, SIG_IGN)
       let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .main)
-      source.setEventHandler { [weak self] in self?.requestStop() }
+      source.setEventHandler { [weak self] in self?.parentLoss.requestStop() }
       source.resume()
       self.terminationSignals.append(source)
     }
@@ -642,44 +644,12 @@ private final class CaptureLifecycle: @unchecked Sendable {
     self.captureOverflowSignal.add(data: 1)
   }
 
-  func requestStop() {
-    self.parentLoss.requestStop()
-  }
-
-  func setParentLostHandler(_ handler: @escaping @Sendable () -> Void) {
-    self.parentLoss.setHandler(handler)
-  }
-
-  func markCloseSafe() {
-    self.parentLoss.markCloseSafe()
-  }
-
-  func handleOutputClosed() {
-    self.parentLoss.handleOutputClosed()
-  }
-
-  func handleUnexpectedParentEOF() {
-    self.parentLoss.handleUnexpectedParentEOF()
-  }
-
   func state() -> (failure: Error?, stopping: Bool) {
     self.lock.lock()
     let failure = self.failure
     self.lock.unlock()
     return (failure, self.parentLoss.isStopping())
   }
-}
-
-private func audioDevice(named expectedName: String) throws -> AudioDeviceID {
-  let devices = try AudioObjectID.system.readObjectIDs(
-    kAudioHardwarePropertyDevices,
-    scope: kAudioObjectPropertyScopeGlobal)
-  guard let device = try devices.first(where: {
-    try $0.readString(kAudioObjectPropertyName) == expectedName
-  }) else {
-    throw CaptureError.outputRouteMismatch("native playback", [expectedName])
-  }
-  return device
 }
 
 private func settleCapturedCarrier(_ expected: AudioProcess) -> Bool {
@@ -711,193 +681,29 @@ private func settleCapturedCarrier(_ expected: AudioProcess) -> Bool {
   return hasExited()
 }
 
-private final class NativePlayback: @unchecked Sendable {
-  private struct DrainMarker {
-    let generation: UInt32
-    let targetFrames: UInt64
-  }
-
-  private let engine = AVAudioEngine()
-  private let player = AVAudioPlayerNode()
-  private let queue = DispatchQueue(label: "ai.openclaw.facetime-playback-owner")
-  private let format = AVAudioFormat(
-    commonFormat: .pcmFormatInt16,
-    sampleRate: outputSampleRate,
-    channels: 1,
-    interleaved: true)!
-  private var generation: UInt32 = 1
-  private var scheduledFrames: UInt64 = 0
-  private var playedFrames: UInt64 = 0
-  private var markers: [DrainMarker] = []
-
-  init() throws {
-    self.engine.attach(self.player)
-    self.engine.connect(self.player, to: self.engine.mainMixerNode, format: self.format)
-    var deviceID = try audioDevice(named: "OpenClaw-Feed")
-    guard let outputUnit = self.engine.outputNode.audioUnit else {
-      throw CaptureError.invalidAudioFormat
-    }
-    let status = AudioUnitSetProperty(
-      outputUnit,
-      kAudioOutputUnitProperty_CurrentDevice,
-      kAudioUnitScope_Global,
-      0,
-      &deviceID,
-      UInt32(MemoryLayout<AudioDeviceID>.size))
-    guard status == noErr else {
-      throw CaptureError.coreAudio("Select OpenClaw-Feed output", status)
-    }
-    try self.engine.start()
-    self.player.play()
-  }
-
-  private func emit(_ event: String, generation: UInt32, frames: UInt64, message: String? = nil) {
-    var payload: [String: Any] = [
-      "event": event,
-      "generation": generation,
-      "frames": frames,
-    ]
-    if let message {
-      payload["message"] = message
-    }
-    guard let data = try? JSONSerialization.data(withJSONObject: payload),
-      let line = String(data: data, encoding: .utf8)
-    else {
-      return
-    }
-    FileHandle.standardError.write(Data("facetime-control:\(line)\n".utf8))
-  }
-
-  func enqueue(_ data: Data) {
-    self.queue.async { [self, data] in
-      guard data.count > 0, data.count % MemoryLayout<Int16>.size == 0 else {
-        self.emit("overflow", generation: self.generation, frames: self.playedFrames,
-                  message: "invalid native playback frame")
-        return
-      }
-      let frames = AVAudioFrameCount(data.count / MemoryLayout<Int16>.size)
-      let outstanding = self.scheduledFrames - self.playedFrames
-      if outstanding + UInt64(frames) > 1_048_576 {
-        self.emit("overflow", generation: self.generation, frames: self.playedFrames,
-                  message: "native playback ring overflow")
-        return
-      }
-      guard let buffer = AVAudioPCMBuffer(pcmFormat: self.format, frameCapacity: frames),
-        let samples = buffer.int16ChannelData?[0]
-      else {
-        self.emit("overflow", generation: self.generation, frames: self.playedFrames,
-                  message: "native playback allocation failed")
-        return
-      }
-      _ = data.copyBytes(to: UnsafeMutableBufferPointer(start: samples, count: Int(frames)))
-      buffer.frameLength = frames
-      let ownedGeneration = self.generation
-      self.scheduledFrames += UInt64(frames)
-      self.player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-        self?.complete(frames: UInt64(frames), generation: ownedGeneration)
-      }
-    }
-  }
-
-  private func complete(frames: UInt64, generation: UInt32) {
-    self.queue.async {
-      guard generation == self.generation else { return }
-      self.playedFrames += frames
-      self.emit("played", generation: generation, frames: self.playedFrames)
-      let drained = self.markers.filter { $0.generation == generation && $0.targetFrames <= self.playedFrames }
-      self.markers.removeAll { $0.generation == generation && $0.targetFrames <= self.playedFrames }
-      for marker in drained {
-        self.emit("drained", generation: marker.generation, frames: self.playedFrames)
-      }
-    }
-  }
-
-  func markDrain(generation: UInt32) {
-    self.queue.async {
-      guard generation == self.generation else { return }
-      let marker = DrainMarker(generation: generation, targetFrames: self.scheduledFrames)
-      if marker.targetFrames <= self.playedFrames {
-        self.emit("drained", generation: generation, frames: self.playedFrames)
-      } else {
-        self.markers.append(marker)
-      }
-    }
-  }
-
-  func clear(generation: UInt32) {
-    self.queue.sync {
-      guard generation > self.generation else { return }
-      self.generation = generation
-      self.player.stop()
-      self.scheduledFrames = 0
-      self.playedFrames = 0
-      self.markers.removeAll()
-      self.player.play()
-    }
-  }
-
-  func stop() {
-    self.queue.sync {
-      self.generation &+= 1
-      self.player.stop()
-      self.engine.stop()
-      self.markers.removeAll()
-    }
-  }
-}
-
-private final class ParentCommandReader: @unchecked Sendable {
-  private let playback: NativePlayback?
-  private let unexpectedEOF: () -> Void
-  private let markCloseSafe: () -> Void
-
-  init(
-    playback: NativePlayback? = nil,
-    markCloseSafe: @escaping () -> Void = {},
-    unexpectedEOF: @escaping () -> Void
-  ) {
-    self.playback = playback
-    self.markCloseSafe = markCloseSafe
-    self.unexpectedEOF = unexpectedEOF
-  }
-
-  func start() {
-    DispatchQueue.global(qos: .userInitiated).async {
-      var buffered = Data()
-      while true {
-        let chunk = FileHandle.standardInput.availableData
-        if chunk.isEmpty {
-          self.unexpectedEOF()
-          return
-        }
-        buffered.append(chunk)
-        while buffered.count >= 5 {
-          let type = buffered[buffered.startIndex]
-          let length = buffered.dropFirst().prefix(4).reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
-          guard length <= 256 * 1024 else {
-            self.unexpectedEOF()
-            return
-          }
-          let frameLength = 5 + Int(length)
-          guard buffered.count >= frameLength else { break }
-          let payload = buffered.subdata(in: 5..<frameLength)
-          buffered.removeSubrange(0..<frameLength)
-          if type == 1 {
-            self.playback?.enqueue(payload)
-          } else if payload.count == 4 {
-            let generation = payload.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
-            if type == 2 {
-              self.playback?.markDrain(generation: generation)
-            } else if type == 3 {
-              self.playback?.clear(generation: generation)
-            } else if type == 4 {
-              self.markCloseSafe()
-            }
-          }
-        }
-        if buffered.count > 256 * 1024 + 5 {
-          self.unexpectedEOF()
-          return
+private func startReadingParentCommands(
+  markCloseSafe: @escaping @Sendable () -> Void,
+  unexpectedEOF: @escaping @Sendable () -> Void
+) {
+  DispatchQueue.global(qos: .userInitiated).async {
+    defer { unexpectedEOF() }
+    let headerSize = 5
+    let safeClose: UInt8 = 4
+    var buffered = Data()
+    while true {
+      let chunk = FileHandle.standardInput.availableData
+      guard !chunk.isEmpty else { return }
+      buffered.append(chunk)
+      while buffered.count >= headerSize {
+        let type = buffered[buffered.startIndex]
+        let length = buffered.dropFirst().prefix(4).reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+        guard length <= 256 * 1024 else { return }
+        let frameLength = headerSize + Int(length)
+        guard buffered.count >= frameLength else { break }
+        // Skip whole playback frames, including any marker bytes inside PCM.
+        buffered.removeFirst(frameLength)
+        if type == safeClose && length == 4 {
+          markCloseSafe()
         }
       }
     }
@@ -933,12 +739,12 @@ private final class ProcessTap: CarrierSuppressionTap, @unchecked Sendable {
         kAudioTapPropertyFormat,
         defaultValue: AudioStreamBasicDescription())
       self.writer = try PCMWriter(streamDescription: streamDescription) { [lifecycle] error in
-      if lifecycle.fail(error) {
-        fputs("facetime-audio-capture: fatal: \(error.localizedDescription)\n", stderr)
-      }
-      if let captureError = error as? CaptureError, case .standardOutputClosed = captureError {
-        lifecycle.handleOutputClosed()
-      }
+        if lifecycle.fail(error) {
+          fputs("facetime-audio-capture: fatal: \(error.localizedDescription)\n", stderr)
+        }
+        if let captureError = error as? CaptureError, case .standardOutputClosed = captureError {
+          lifecycle.parentLoss.requestStop()
+        }
       }
     } catch {
       // A throwing initializer has no initialized writer and cannot use stop().
@@ -1212,70 +1018,46 @@ private struct FaceTimeAudioCapture {
       defer { ownerRef.stopCaptures() }
       // The first PCM write can fail as soon as capture starts. Register its
       // settlement handler before creating any tap.
-      lifecycle.setParentLostHandler {
+      lifecycle.parentLoss.setHandler {
         while !ownerRef.shutdownStep() {
           _ = lifecycle.fail(CaptureCarrierOwnerError.terminationUnconfirmed)
           usleep(250_000)
         }
       }
       try ownerRef.capture(currentProcess)
-      // The OpenClaw host owns playback in a separate SoX process. Constructing
-      // another AVAudioEngine here can rebind OpenClaw-Feed after FaceTime has
-      // claimed the paired route and tear down the carrier.
-      let parentCommands = ParentCommandReader(
-        markCloseSafe: { lifecycle.markCloseSafe() }
-      ) {
-        lifecycle.handleUnexpectedParentEOF()
-      }
-      parentCommands.start()
-      while true {
-        do {
-          try await waitForOpenClawRoutes(
-            currentProcess,
-            requestedNames: requestedNames,
-            phase: .initialReadiness)
-          _ = ownerRef.finishHandoff(currentProcess)
-          break
-        } catch CaptureError.audioOwnerChanged {
+      // The OpenClaw host owns playback via SoX. A second engine can rebind
+      // OpenClaw-Feed and tear down the carrier.
+      startReadingParentCommands(
+        markCloseSafe: { lifecycle.parentLoss.markCloseSafe() },
+        unexpectedEOF: { lifecycle.parentLoss.handleUnexpectedParentEOF() })
+      do {
+        while true {
           do {
+            try await waitForOpenClawRoutes(
+              currentProcess,
+              requestedNames: requestedNames,
+              phase: .initialReadiness)
+            _ = ownerRef.finishHandoff(currentProcess)
+            break
+          } catch CaptureError.audioOwnerChanged {
             currentProcess = try await waitForActiveOwner(
               requestedNames: requestedNames,
               processNames: arguments.processNames,
               timeout: carrierHandoffGracePeriod)
             try ownerRef.capture(currentProcess)
-          } catch {
-            if lifecycle.fail(error) {
-              fputs(
-                "facetime-audio-capture: fatal-safety-retained: \(error.localizedDescription)\n",
-                stderr)
-            }
-            try await waitForTerminationSignal(
-              lifecycle,
-              process: currentProcess,
-              requestedNames: requestedNames,
-              ownerRef: ownerRef)
-            return
           }
-        } catch {
-          if lifecycle.fail(error) {
-            fputs(
-              "facetime-audio-capture: fatal-safety-retained: \(error.localizedDescription)\n",
-              stderr)
-          }
-          try await waitForTerminationSignal(
-            lifecycle,
-            process: currentProcess,
-            requestedNames: requestedNames,
-            ownerRef: ownerRef)
-          return
+        }
+        fputs(
+          "facetime-audio-capture: verified OpenClaw-Mic input route\n",
+          stderr)
+        fputs(
+          "facetime-audio-capture: tapping \(currentProcess.name) (pid \(currentProcess.pid)) as 24 kHz mono PCM16\n",
+          stderr)
+      } catch {
+        if lifecycle.fail(error) {
+          fputs("facetime-audio-capture: fatal-safety-retained: \(error.localizedDescription)\n", stderr)
         }
       }
-      fputs(
-        "facetime-audio-capture: verified OpenClaw-Mic input route\n",
-        stderr)
-      fputs(
-        "facetime-audio-capture: tapping \(currentProcess.name) (pid \(currentProcess.pid)) as 24 kHz mono PCM16\n",
-        stderr)
       try await waitForTerminationSignal(
         lifecycle,
         process: currentProcess,

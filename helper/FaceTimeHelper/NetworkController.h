@@ -12,17 +12,14 @@
 #define NetworkController_h
 #import <Foundation/Foundation.h>
 
-// Block typedefs
 typedef void (^MessageBlock)(id,NSString*);
 typedef void (^ConnectionReadyBlock)(id);
 typedef NSDictionary* (^OutgoingTransformBlock)(NSDictionary*);
 
 @interface NetworkController : NSObject<NSStreamDelegate>
 
-// Singleton instance
 + (NetworkController*)sharedInstance;
 
-// Methods
 - (void)connect;
 - (void)disconnect;
 - (void)sendMessage:(NSDictionary*)message;

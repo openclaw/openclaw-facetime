@@ -5,7 +5,6 @@ final class ParentLossCoordinator: @unchecked Sendable {
   private let lock = NSLock()
   private var handler: (@Sendable () -> Void)?
   private var closeSafe = false
-  private var outputClosed = false
   private var stopRequested = false
   private var claimed = false
   private var stopping = false
@@ -19,7 +18,7 @@ final class ParentLossCoordinator: @unchecked Sendable {
   func markCloseSafe() {
     self.lock.lock()
     self.closeSafe = true
-    if (self.outputClosed || self.stopRequested) && !self.claimed {
+    if self.stopRequested && !self.claimed {
       self.stopping = true
       self.handler = nil
     }
@@ -35,18 +34,8 @@ final class ParentLossCoordinator: @unchecked Sendable {
   func requestStop() {
     self.lock.lock()
     self.stopRequested = true
-    // A signal can overtake a queued safe-close marker just like stdout loss.
+    // A signal or stdout loss can overtake a queued safe-close marker.
     // Only the ordered control stream can authorize release or settlement.
-    if self.closeSafe && !self.claimed {
-      self.stopping = true
-      self.handler = nil
-    }
-    self.lock.unlock()
-  }
-
-  func handleOutputClosed() {
-    self.lock.lock()
-    self.outputClosed = true
     if self.closeSafe && !self.claimed {
       self.stopping = true
       self.handler = nil

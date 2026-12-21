@@ -16,10 +16,10 @@ def fragment(start, end):
 
 parts = {
     "ERRORS": fragment("private enum CaptureError:", "\nprivate struct Arguments"),
-    "WRITER_AND_LIFECYCLE": fragment("private final class ConverterInput:", "\nprivate func audioDevice("),
+    "WRITER_AND_LIFECYCLE": fragment("private final class ConverterInput:", "\nprivate func settleCapturedCarrier("),
     "PCM_CALLBACK": fragment("    self.writer = try PCMWriter", "\n    } catch {\n      // A throwing initializer"),
     "OWNER_SETUP": fragment("      let ownerRef = CaptureCarrierOwner(", "      // The OpenClaw host owns playback"),
-    "PARENT_READER": fragment("private final class ParentCommandReader:", "\nprivate final class ProcessTap:"),
+    "PARENT_READER": fragment("private func startReadingParentCommands(", "\nprivate final class ProcessTap:"),
     "WAIT_LOOP": fragment("private func waitForTerminationSignal(", "\n@main\nprivate struct FaceTimeAudioCapture"),
 }
 for name, text in parts.items():
