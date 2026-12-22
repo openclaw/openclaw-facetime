@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+. "$(dirname "$0")/cli-help.sh"
+show_help " [--if-needed]" "$@"
+
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 build_dir="${TMPDIR:-/tmp}/openclaw-facetime-macabi"
 staged_dir="${HOME}/Library/Containers/com.apple.FaceTime/Data/tmp"
@@ -20,7 +23,7 @@ installed_native_dirs+=(
   "/usr/local/opt/openclaw-facetime/libexec"
 )
 
-if [[ "${1:-}" == "--if-needed" ]]; then
+if [[ $# -eq 1 && "$1" == "--if-needed" ]]; then
   if_needed=true
 elif [[ $# -gt 0 ]]; then
   echo "Usage: $0 [--if-needed]" >&2

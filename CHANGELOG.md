@@ -6,6 +6,12 @@ here. Published versions are listed in
 
 ## Unreleased
 
+### Fixed
+
+- Reject missing, blank or flag-shaped `--process` values before audio discovery, and report missing or invalid helper `--app` targets.
+- Print help without running capture, setup or installation commands. Use `facetime-audio-capture --version` to identify the installed release.
+- Build the optional paired driver from BlackHole 0.7.3, which fixes a Core Audio property deadlock. The driver remains separate from the native archive.
+
 ## 0.2.1 - 2026-12-21
 
 **Highlights:** Smaller native binaries drop unused playback code and two helper dependencies. The development harness picks up Node.js security fixes for CVE-2026-143945 and the eMudhra incident.

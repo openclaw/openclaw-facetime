@@ -67,7 +67,7 @@ private struct Arguments {
   var listProcesses = false
   var processNames = defaultProcessNames
 
-  static func parse(_ raw: [String]) throws -> Arguments {
+  static func parse(_ raw: [String]) -> Arguments {
     var result = Arguments()
     var customProcessNames: [String] = []
     var index = 0
@@ -81,8 +81,11 @@ private struct Arguments {
         result.listProcesses = true
       case "--process":
         index += 1
-        guard index < raw.count, !raw[index].isEmpty else {
-          throw CaptureError.audioProcessNotFound(["<missing --process value>"])
+        guard index < raw.count, !raw[index].hasPrefix("-"),
+          !raw[index].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
+          fputs("facetime-audio-capture: --process requires a nonblank process name\\n", stderr)
+          exit(2)
         }
         customProcessNames.append(raw[index])
       default:
@@ -934,6 +937,26 @@ private struct FaceTimeAudioCapture {
     CaptureStandardOutput.ignoreBrokenPipeSignal()
     do {
       let raw = Array(CommandLine.arguments.dropFirst())
+      if raw.contains("--help") || raw.contains("-h") {
+        print("""
+          Usage: facetime-audio-capture [--check] [--process NAME ...]
+                 facetime-audio-capture --list-processes | --default-devices
+                 facetime-audio-capture --select-backend [--app FaceTime|Phone]
+                 facetime-audio-capture --version
+
+          Capture 24 kHz mono PCM16 on stdout. Repeat --process to select audio owners.
+          --check briefly taps an owner. --list-processes and --default-devices report audio state.
+          --select-backend may load the helper into the selected app (default FaceTime).
+          """)
+        return
+      }
+      if raw == ["--version"] {
+        let file = Bundle.main.executableURL?.resolvingSymlinksInPath()
+          .deletingLastPathComponent().appendingPathComponent("VERSION")
+        let version = file.flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+        print(version?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "development")
+        return
+      }
       if raw.first == "--select-backend" {
         guard raw.count == 1 || (raw.count == 3 && raw[1] == "--app"
           && ["FaceTime", "Phone"].contains(raw[2])) else {
@@ -947,7 +970,7 @@ private struct FaceTimeAudioCapture {
         try FileHandle.standardOutput.write(contentsOf: Data("\n".utf8))
         return
       }
-      let arguments = try Arguments.parse(raw)
+      let arguments = Arguments.parse(raw)
       guard
         let usageDescription = Bundle.main.object(
           forInfoDictionaryKey: "NSAudioCaptureUsageDescription") as? String,

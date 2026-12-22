@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+. "$(dirname "${BASH_SOURCE[0]}")/cli-help.sh"
+show_help " [--app FaceTime|Phone]" "$@"
+
 derived_root="${HOME}/Library/Developer/Xcode/DerivedData"
 staged_macabi="${HOME}/Library/Containers/com.apple.FaceTime/Data/tmp/FaceTimeHelper.dylib"
-target_app="${FACETIME_HELPER_APP:-FaceTime}"
+target_app="${FACETIME_HELPER_APP-FaceTime}"
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-if [[ "${1:-}" == "--app" ]]; then
+if [[ $# -eq 2 && "$1" == "--app" ]]; then
   target_app="${2:-}"
   shift 2
 fi
@@ -25,7 +28,7 @@ case "${target_app}" in
     target_executable="/System/Applications/Phone.app/Contents/MacOS/Phone"
     ;;
   *)
-    echo "Unsupported helper app: ${target_app}. Use FaceTime or Phone." >&2
+    echo "Invalid --app value. Use FaceTime or Phone." >&2
     exit 1
     ;;
 esac
