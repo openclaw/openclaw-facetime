@@ -70,6 +70,14 @@ The formula also installs SoX for the OpenClaw host's separate playback process.
 Install and configure the plugin separately by following the canonical FaceTime
 plugin guide.
 
+## Inspect the capture tool
+
+Run `facetime-audio-capture --help` for usage or `facetime-audio-capture --version`
+for the installed archive version. Help also works after any mode and exits before
+audio access or helper setup. Run `--list-processes` or `--default-devices` for
+read-only diagnostics. Capture and `--check` accept repeated `--process NAME`
+options. Each needs a nonblank name. Omit the option to use the default owners.
+
 ## Build and verify
 
 Review the source, then run:
@@ -80,6 +88,8 @@ pnpm install --frozen-lockfile
 pnpm test
 for script in scripts/*.sh; do bash -n "$script"; done
 bash scripts/test-native.sh
+pnpm build:capture
+python3 native/Checks/CaptureCLIChecks.py native/.build/release/facetime-audio-capture
 make native-archive
 make native-verify
 ```

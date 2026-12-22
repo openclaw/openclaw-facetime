@@ -1,7 +1,7 @@
 on run argv
 	if (count of argv) is not 1 then error "Expected the packaged privileged installer path"
 	set sourceInstaller to item 1 of argv
-	set expectedInstallerDigest to "b7ac7899e8622524ded3d3e4378197469463a30806ad350f832c709cf88e80a7"
+	set expectedInstallerDigest to "4ddff8009ec64bff71d2ef84e8abfbba9a096924ed360e3a311062f26972b232"
 	set installCommand to "set -eu; " & ¬
 		"work=$(/usr/bin/mktemp -d /private/tmp/openclaw-driver-install.XXXXXX); " & ¬
 		"cleanup() { if test -x /usr/bin/trash; then /usr/bin/trash \"$work\"; else /usr/bin/python3 -c 'import os, shutil, sys; p=sys.argv[1]; shutil.rmtree(p) if os.path.isdir(p) and not os.path.islink(p) else (os.unlink(p) if os.path.lexists(p) else None)' \"$work\"; fi; }; " & ¬

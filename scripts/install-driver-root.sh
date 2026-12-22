@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 
-version="0.7.1"
-archive_sha256="e9de179da54ed55ff27876990f3a2dcfefa66e6bd6cfcba448a8564eabdf3e89"
+version="0.7.3"
+archive_sha256="e42fbd14f109ba97d3e6ccd2b9e6db5c2fa4a0fb58dfc16ce24a53ad7252d263"
 factory_uuid="A11C0A17-6F8E-4D72-9AF4-0A1D10B21D6E"
 blackhole_factory_uuid="e395c745-4eea-4d94-bb92-46224221047c"
 plugin_type_uuid="443ABAB8-E7B3-491A-B985-BEB9187030DB"
