@@ -6,10 +6,17 @@ here. Published versions are listed in
 
 ## Unreleased
 
+## 0.3.0 - 2026-12-22
+
+**Highlights:** Check the installed release with `facetime-audio-capture --version` and use `--help` without starting capture or setup. Invalid process names now fail before audio discovery.
+
+### Added
+
+- Print help without running capture, setup or installation commands. Use `facetime-audio-capture --version` to identify the installed release.
+
 ### Fixed
 
 - Reject missing, blank or flag-shaped `--process` values before audio discovery, and report missing or invalid helper `--app` targets.
-- Print help without running capture, setup or installation commands. Use `facetime-audio-capture --version` to identify the installed release.
 - Build the optional paired driver from BlackHole 0.7.3, which fixes a Core Audio property deadlock. The driver remains separate from the native archive.
 
 ## 0.2.1 - 2026-12-21
