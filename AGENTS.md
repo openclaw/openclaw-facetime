@@ -8,6 +8,14 @@ belong in `openclaw/openclaw`. Read `README.md` and `CONTRIBUTING.md` first.
 
 - Use Apple Silicon, full Xcode, the Node.js range in `package.json`, and its
   pinned pnpm version. Keep `pnpm-lock.yaml` aligned with dependency changes.
+- Omit explanatory source comments by default. Use clear names and code to
+  express intent. Test important invariants such as the helper protocol and
+  native capture behavior.
+- When removing comments, preserve documentation, licenses, legal notices,
+  shebangs and machine-readable directives, including compiler, build, lint,
+  type and coverage annotations. The Swift marker lines read by the
+  capture-check generator are part of its input. Remove blank lines and
+  trailing spaces left by the deleted comments.
 - Run `pnpm test`, syntax-check each `scripts/*.sh` file, and run
   `bash scripts/test-native.sh` for native changes. Build and verify changed
   artifacts with `make native-archive` and `make native-verify`.
