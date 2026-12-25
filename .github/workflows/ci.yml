@@ -77,5 +77,6 @@ jobs:
           done
       - run: bash scripts/test-native.sh
       - run: pnpm build:capture
+      - run: python3 native/Checks/CaptureCLIChecks.py native/.build/release/facetime-audio-capture
       - run: make native-archive
       - run: make native-verify

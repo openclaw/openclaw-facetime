@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+. "$(dirname "$0")/cli-help.sh"
+show_help " <openclaw-facetime-macos-arm64.zip>" "$@"
+
 if [[ $# -ne 1 ]]; then
   echo "Usage: $0 <openclaw-facetime-macos-arm64.zip>" >&2
   exit 2

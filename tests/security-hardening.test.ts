@@ -61,7 +61,12 @@ describe("privileged FaceTime support boundaries", () => {
       `set expectedInstallerDigest to "${rootInstallerDigest}"`,
     );
     expect(privilegedInstaller).toContain("/private/tmp/openclaw-driver-install.XXXXXX");
-    expect(rootInstaller).toContain("e9de179da54ed55ff27876990f3a2dcf");
+    const builder = readFileSync("scripts/build-driver.sh", "utf8");
+    for (const script of [rootInstaller, builder]) {
+      expect(script).toContain('archive_sha256="e42fbd14f109ba97d3e6ccd2b9e6db5c2fa4a0fb58dfc16ce24a53ad7252d263"');
+      expect(script).toContain('version="0.7.3"');
+    }
+    expect(installer).toContain('version="0.7.3"');
     expect(rootInstaller).toContain("CFBundleIdentifier");
     expect(rootInstaller).toContain("OpenClawDriverRecipe");
     expect(rootInstaller).toContain("codesign --verify --strict");

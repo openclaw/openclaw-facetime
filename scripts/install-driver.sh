@@ -1,10 +1,13 @@
 #!/bin/sh
 set -eu
 
+. "$(dirname "$0")/cli-help.sh"
+show_help " [--status|--ensure]" "$@"
+
 here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 installed_driver="/Library/Audio/Plug-Ins/HAL/OpenClawBridge.driver"
 recipe="facetime-paired-v1"
-version="0.7.1"
+version="0.7.3"
 
 driver_status_at() {
   target_driver=$1
@@ -35,12 +38,18 @@ driver_status() {
   driver_status_at "$installed_driver"
 }
 
-case "${1:-}" in
+if [ "$#" -eq 0 ]; then
+  set -- --ensure
+elif [ "$#" -gt 1 ]; then
+  echo "Usage: $0 [--status|--ensure]" >&2
+  exit 2
+fi
+case "$1" in
   --status)
     driver_status
     exit 0
     ;;
-  ""|--ensure)
+  --ensure)
     ;;
   *)
     echo "Usage: $0 [--status|--ensure]" >&2
