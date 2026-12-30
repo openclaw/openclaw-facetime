@@ -6,6 +6,10 @@ here. Published versions are listed in
 
 ## Unreleased
 
+### Security
+
+- Authenticate ClawSweeper review dispatch with short-lived GitHub OIDC tokens.
+
 ## 0.3.0 - 2026-12-22
 
 **Highlights:** Check the installed release with `facetime-audio-capture --version` and use `--help` without starting capture or setup. Invalid process names now fail before audio discovery.
