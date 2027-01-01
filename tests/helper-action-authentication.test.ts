@@ -84,9 +84,15 @@ describe("FaceTime helper native contracts", () => {
   });
 
   it("validates transaction and set-muted JSON before changing call audio", { timeout }, () => {
+    const fallback = "\n    } else {\n";
+    const unknownStart = helper.lastIndexOf(fallback);
+    const unknownEnd = helper.indexOf("\n    }\n}", unknownStart);
     runFixture("SetMutedDispatchTests", {
       CALL_FOR_ACTION: between("static TUCall *FindCallOrReplyAbsent(", "static BOOL ApplyOutboundSafetyMute("),
       ACTION_FIELDS: actionFields(),
+      ANSWER_ACTION_FIELDS: actionFields(),
+      ANSWER_BRANCH: between('    if ([event isEqualToString:@"answer-call"]', '\n    } else if ([event isEqualToString:@"leave-call"])'),
+      UNKNOWN_ACTION_ELSE: helper.slice(unknownStart + fallback.length, unknownEnd),
       SET_MUTED_BODY: branch("set-muted", "start-transmission"),
     });
   });
