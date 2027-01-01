@@ -6,6 +6,10 @@ here. Published versions are listed in
 
 ## Unreleased
 
+### Fixed
+
+- Incoming FaceTime calls could keep ringing when audio capture needed a connected call to start. Update both the native companion and the OpenClaw FaceTime plugin to fix pickup.
+
 ### Security
 
 - Authenticate ClawSweeper review dispatch with short-lived GitHub OIDC tokens.

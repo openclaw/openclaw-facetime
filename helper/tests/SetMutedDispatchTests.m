@@ -178,8 +178,10 @@ int main(void) {
                    "successful reply must describe the requested audio state");
         }
         Reset(NO);
+        [currentCall setDownlinkMuted:YES];
         SendJSON(@"{\"callUUID\":\"call-1\",\"muted\":false}", @"tx");
         ExpectNoAudioChanges();
+        Expect(currentCall.isDownlinkMuted, "rejected non-FaceTime unmute must preserve downlink mute");
         Expect(messages.lastObject[@"error"] != nil, "non-FaceTime unmute remains rejected");
         Reset(NO);
         SendJSON(@"{\"callUUID\":\"call-1\",\"muted\":true}", @"tx");
