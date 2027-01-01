@@ -578,7 +578,7 @@ FACETIMEHELPER *plugin;
 
     DLog("FACETIMEHELPER: Authenticated action received: %{public}@", event);
 
-    if ([event isEqualToString:@"answer-call"]) {
+    if ([event isEqualToString:@"answer-call"] || [event isEqualToString:@"answer-call-muted-downlink"]) {
         TUCall *call = FindCallOrReplyAbsent(data, transaction, controller);
         if (call == nil) {
             return;
@@ -599,6 +599,10 @@ FACETIMEHELPER *plugin;
         // Keep the uplink closed until the Node bridge verifies that this exact
         // call process is using OpenClaw-Mic. This prevents a physical-mic leak
         // during the short interval between answer and Core Audio route setup.
+        BOOL muteDownlink = [event isEqualToString:@"answer-call-muted-downlink"];
+        if (muteDownlink) {
+            [call setDownlinkMuted:YES];
+        }
         [call setMuted:YES];
         [call setUplinkMuted:YES];
         TUConversation *conversation = [[TUCallCenter sharedInstance] activeConversationForCall:call];
@@ -610,12 +614,13 @@ FACETIMEHELPER *plugin;
                 setPendingUplinkMuted(conversationManager, @selector(setUplinkMuted:forPendingConversationWithUUID:), YES, conversationUUID);
             }
         }
-        if (![call isMuted] || ![call isUplinkMuted]) {
+        if (![call isMuted] || ![call isUplinkMuted] || (muteDownlink && ![call isDownlinkMuted])) {
             [controller sendMessage: @{
                 @"transactionId": transaction,
-                @"error": @"FaceTime did not confirm a muted uplink before answer",
+                @"error": @"FaceTime did not confirm the requested mute before answer",
                 @"muted": @([call isMuted]),
                 @"is_uplink_muted": @([call isUplinkMuted]),
+                @"downlink_muted": @([call isDownlinkMuted]),
             }];
             return;
         }
@@ -625,6 +630,7 @@ FACETIMEHELPER *plugin;
             @"outcome": @"answered-muted",
             @"muted": @([call isMuted]),
             @"is_uplink_muted": @([call isUplinkMuted]),
+            @"downlink_muted": @([call isDownlinkMuted]),
         }];
     } else if ([event isEqualToString:@"leave-call"]) {
         TUCall *call = FindCallOrReplyAbsent(data, transaction, controller);
@@ -701,6 +707,16 @@ FACETIMEHELPER *plugin;
             }];
             return;
         }
+        if (!muted) {
+            [call setDownlinkMuted:NO];
+            if ([call isDownlinkMuted]) {
+                [controller sendMessage: @{
+                    @"transactionId": transaction,
+                    @"error": @"FaceTime did not confirm an unmuted downlink",
+                }];
+                return;
+            }
+        }
         BOOL didSetMuted = [call setMuted:muted];
         [call setUplinkMuted:muted];
         NSDictionary *conversationAudioResult = [self startConversationAudioForCall:call muted:muted preserveVideo:NO];
@@ -708,6 +724,7 @@ FACETIMEHELPER *plugin;
             @"transactionId": transaction,
             @"outcome": muted ? @"safe-muted" : @"media-configured",
             @"muted": [NSNumber numberWithBool:[call isMuted]],
+            @"downlink_muted": [NSNumber numberWithBool:[call isDownlinkMuted]],
             @"is_sending_audio": [NSNumber numberWithBool:[call isSendingAudio]],
             @"is_sending_transmission": [NSNumber numberWithBool:[call isSendingTransmission]],
             @"is_uplink_muted": [NSNumber numberWithBool:[call isUplinkMuted]],

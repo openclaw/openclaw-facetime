@@ -150,6 +150,14 @@ These are native protocol fixtures, not alternate plugin configuration. Any
 change must be coordinated with the FaceTime plugin in `openclaw/openclaw` and
 validated on both sides.
 
+Incoming-call startup can use the additive answer-call-muted-downlink action to
+keep both call directions muted until capture and microphone routing are ready.
+The existing set-muted action releases downlink mute when unmuting. Legacy
+answer-call behavior and the protocol version are unchanged. Hosts must use the
+legacy suppression-first path only when every helper reports the new action as
+unknown; incomplete or failed mute results do not authorize fallback. Both host
+and native changes are needed to fix startup without an active audio owner.
+
 ## Release
 
 See [docs/RELEASING.md](docs/RELEASING.md) for the artifact contract and
